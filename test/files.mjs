@@ -36,7 +36,8 @@ test("upload a local binary and download the authenticated response via Ladybird
     } else {
       res.setHeader("Content-Type", "text/html");
       res.end(
-        `<input type=file id="pick"><button onclick="fetch('/upload',{method:'POST',body:document.querySelector('input').files[0]}).then(r=>r.text()).then(s=>document.querySelector('p').textContent=s)">Send</button><p></p><a download href="/download">Download</a>`,
+        `<input type=file id="pick"><button onclick="fetch('/upload',{method:'POST',body:document.querySelector('input').files[0]}).then(r=>r.text()).then(s=>document.querySelector('p').textContent=s)">Send</button><p></p><a download href="/download">Download</a>
+        <input aria-label="Dynamic" onfocus="this.type='file'">`,
       );
     }
   });
@@ -75,6 +76,10 @@ test("upload a local binary and download the authenticated response via Ladybird
   await assert.rejects(
     call("type", { ref: ref("file"), text: filename }),
     /browser_upload/,
+  );
+  await assert.rejects(
+    call("type", { ref: ref("textbox"), text: "ordinary text" }),
+    /editable text field/,
   );
   await transfer("upload", "file");
   await call("click", { ref: ref("button") });

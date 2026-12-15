@@ -50,6 +50,8 @@ The transfer tools accept a reference and a plain filename. Their successful res
 
 Keep the upload directory restricted to files you intend to share. Downloads remain on disk. A matching filename event alone cannot establish which process wrote it.
 
+`browser_type` fills editable fields and dispatches input and change events. Sites that require individual keyboard events may behave differently. File selection is handled exclusively by `browser_upload`. Cancelling a queued operation prevents it from starting. Actions already sent to Ladybird may still complete.
+
 ## Configuration
 
 Set these variables in the MCP server environment. For example, add `env = { LADYBIRD_MODE = "headless" }` inside the TOML section to run without a display.

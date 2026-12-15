@@ -5,6 +5,9 @@ import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
 export class Driver {
+  // The tool queue runs one operation at a time. Never dispatch a follow-up
+  // WebDriver command after its caller has cancelled the operation.
+  operation?: AbortSignal;
   private child?: ChildProcess;
   private base = "";
   private session = "";
@@ -67,13 +70,17 @@ export class Driver {
       const session = await this.request("/session", { capabilities: {} });
       this.session = "/session/" + session.sessionId;
       console.error("Ladybird", session.capabilities.browserVersion);
-      await this.call("/timeouts", { pageLoad: 20000, script: 10000 });
+      await this.request(this.session + "/timeouts", {
+        pageLoad: 20000,
+        script: 10000,
+      });
     } catch (error) {
       await this.close();
       throw error;
     }
   }
   call(path: string, body?: object, method?: string) {
+    this.operation?.throwIfAborted();
     return this.request(this.session + path, body, method);
   }
   script(script: string, ...args: unknown[]) {

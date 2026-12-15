@@ -3,7 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import { setTimeout as delay } from "node:timers/promises";
 import { Driver } from "./driver.js";
-import { snapshotScript } from "./page.js";
+import { snapshotScript, fillScript } from "./page.js";
 import { Inspector } from "./inspector.js";
 import { upload, download, filename, cleanup } from "./transfers.js";
 
@@ -36,6 +36,7 @@ const refs = new Map<string, string>();
 const knownTabs = new Map<string, { title: string; url: string }>();
 let sequence = 0;
 let queue = Promise.resolve();
+const shutdown = new AbortController();
 function tool<S extends z.ZodRawShape>(
   name: string,
   description: string,
@@ -45,11 +46,15 @@ function tool<S extends z.ZodRawShape>(
   server.registerTool(
     "browser_" + name,
     { description, inputSchema: inputSchema as z.ZodRawShape },
-    async (input) => {
+    async (input, extra) => {
+      const signal = AbortSignal.any([extra.signal, shutdown.signal]);
       const result = queue.then(async () => {
         try {
+          signal.throwIfAborted();
           if (inspector) await inspector.connect();
           else await d.start();
+          signal.throwIfAborted();
+          d.operation = signal;
           const value = await run(input as z.infer<z.ZodObject<S>>);
           if (name === "screenshot")
             return {
@@ -63,14 +68,15 @@ function tool<S extends z.ZodRawShape>(
             };
           const text =
             typeof value === "string" ? value : (JSON.stringify(value) ?? "OK");
+          if (text.length > 50000)
+            throw Error(
+              "Response exceeds 50000 characters. Request fewer items.",
+            );
           return {
             content: [
               {
                 type: "text" as const,
-                text:
-                  text.length > 50000
-                    ? text.slice(0, 50000) + " [truncated]"
-                    : text,
+                text,
               },
             ],
           };
@@ -81,6 +87,8 @@ function tool<S extends z.ZodRawShape>(
               { type: "text" as const, text: String(e).slice(0, 1000) },
             ],
           };
+        } finally {
+          d.operation = undefined;
         }
       });
       queue = result.then(() => {});
@@ -89,10 +97,13 @@ function tool<S extends z.ZodRawShape>(
   );
 }
 const elementKey = "element-6066-11e4-a52e-4f735466cecf";
-function element(ref: string) {
+function elementId(ref: string) {
   const key = refs.get(ref);
   if (!key) throw Error("Stale or unknown reference. Take a new snapshot.");
-  return "/element/" + encodeURIComponent(key);
+  return key;
+}
+function element(ref: string) {
+  return "/element/" + encodeURIComponent(elementId(ref));
 }
 async function select(handle: string) {
   refs.clear();
@@ -217,11 +228,13 @@ if (inspector) {
     "Enter text, replacing existing content unless append is true.",
     { ref, text: z.string().max(20000), append: z.boolean().default(false) },
     async ({ ref, text, append }) => {
-      const path = element(ref);
-      if ((await d.call(path + "/property/type")) === "file")
-        throw Error("Use browser_upload for file fields");
-      if (!append) await d.call(path + "/clear", {});
-      if (text) await d.call(path + "/value", { text });
+      const error = await d.script(
+        fillScript,
+        { [elementKey]: elementId(ref) },
+        text,
+        append,
+      );
+      if (error) throw Error(error);
     },
   );
   tool(
@@ -309,6 +322,7 @@ let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
+  shutdown.abort();
   inspector?.close();
   await d.close();
   await cleanup();

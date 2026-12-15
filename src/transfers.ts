@@ -98,6 +98,7 @@ export async function download(
 ) {
   const dir = await downloads();
   const output = join(dir, name);
+  d.operation?.throwIfAborted();
   const watcher = spawn(
     "python3",
     [
@@ -106,7 +107,7 @@ export async function download(
       dir,
       name,
     ],
-    { stdio: ["ignore", "pipe", "inherit"], timeout },
+    { stdio: ["ignore", "pipe", "inherit"], timeout, signal: d.operation },
   );
   const lines = createInterface({ input: watcher.stdout })[
     Symbol.asyncIterator

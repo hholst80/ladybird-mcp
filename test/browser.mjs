@@ -6,6 +6,15 @@ import { connect } from "./client.mjs";
 test("agent workflow", async (t) => {
   const http = createServer((req, res) => {
     res.setHeader("Content-Type", "text/html");
+    if (req.url === "/long") {
+      res.end(
+        Array.from(
+          { length: 150 },
+          (_, i) => `<button>Row ${i} ${"&quot;".repeat(220)}</button>`,
+        ).join(""),
+      );
+      return;
+    }
     res.end(
       req.url === "/second"
         ? "<title>Second</title>Second page"
@@ -19,7 +28,7 @@ test("agent workflow", async (t) => {
   await new Promise((resolve) => http.listen(0, "127.0.0.1", resolve));
   t.after(() => http.close());
   const url = "http://127.0.0.1:" + http.address().port;
-  const { call } = await connect(t);
+  const { call, client } = await connect(t);
   await call("navigate", { url });
   await call("wait_for", { text: "First" });
   const partial = JSON.parse(await call("snapshot", { limit: 2 }));
@@ -38,10 +47,23 @@ test("agent workflow", async (t) => {
   assert.ok(index > 0);
   await call("click", { ref: ref(1) });
   await assert.rejects(call("click", { ref: ref(1) }), /stale|element/i);
-  await call("type", { ref: ref(index + 2), text: "Ada" });
+  await call("type", { ref: ref(index + 2), text: "Ad" });
+  await call("type", { ref: ref(index + 2), text: "a", append: true });
   await call("press_key", { key: "End" });
   await call("click", { ref: ref(index + 3) });
   await call("wait_for", { text: "Saved Ada" });
+  const blocked = assert.rejects(
+    call("wait_for", { text: "missing", timeoutMs: 400 }),
+    /Timed out/,
+  );
+  const cancelled = client.callTool(
+    { name: "browser_navigate", arguments: { url: url + "/second" } },
+    undefined,
+    { signal: AbortSignal.timeout(100) },
+  );
+  await assert.rejects(cancelled, /abort|timeout/i);
+  await blocked;
+  assert.match(await call("snapshot"), /Saved Ada/);
   await assert.rejects(
     call("wait_for", { text: "absent", timeoutMs: 100 }),
     /Timed out/,
@@ -68,4 +90,20 @@ test("agent workflow", async (t) => {
   await call("forward");
   await call("refresh");
   await call("wait_for", { text: "Second page" });
+  await call("navigate", { url: url + "/long" });
+  await call("wait_for", { text: "Row 0" });
+  let offset = 0;
+  do {
+    const raw = await call("snapshot", { offset, limit: 150 });
+    assert.ok(raw.length <= 50000, "Snapshots must fit without breaking JSON");
+    const part = JSON.parse(raw);
+    assert.ok(part.rows.length > 0);
+    for (const row of part.rows) {
+      assert.ok(row.includes(`Row ${offset} `));
+      offset++;
+    }
+    if (part.nextOffset === null) break;
+    assert.equal(part.nextOffset, offset);
+  } while (offset < 150);
+  assert.equal(offset, 150);
 });

@@ -7,7 +7,12 @@ export async function connect(t, env = {}) {
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [fileURLToPath(new URL("../dist/index.js", import.meta.url))],
-    env: { ...process.env, ...env },
+    env: {
+      ...process.env,
+      LADYBIRD_MODE:
+        process.env.LADYBIRD_MODE === "launch" ? "launch" : "headless",
+      ...env,
+    },
   });
   await client.connect(transport);
   t.after(() => client.close());

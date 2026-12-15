@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { connect } from "./client.mjs";
 test("inspect and detach from an external browser", async (t) => {
+  const headless = process.env.LADYBIRD_MODE !== "launch";
   const fixture = createServer((req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(`<title>Tab ${req.url}</title><input aria-label="Name"><p>Åäö</p>
@@ -22,10 +23,11 @@ test("inspect and detach from an external browser", async (t) => {
     [
       "run",
       "org.ladybird.Ladybird",
+      ...(headless ? ["--headless=manual"] : []),
       "--temporary-profile",
       "--devtools=" + port,
       url + "/one",
-      url + "/two",
+      ...(headless ? [] : [url + "/two"]),
     ],
     { detached: true, stdio: "ignore" },
   );
@@ -42,9 +44,16 @@ test("inspect and detach from an external browser", async (t) => {
     for (let i = 0; i < 30; i++) {
       await delay(250);
       tabs = JSON.parse(await call("list_tabs").catch(() => "[]"));
-      if (tabs.filter((x) => x.title.startsWith("Tab /")).length === 2) break;
+      if (
+        tabs.filter((x) => x.title.startsWith("Tab /")).length ===
+        (headless ? 1 : 2)
+      )
+        break;
     }
-    assert.equal(tabs.filter((x) => x.title.startsWith("Tab /")).length, 2);
+    assert.equal(
+      tabs.filter((x) => x.title.startsWith("Tab /")).length,
+      headless ? 1 : 2,
+    );
     await assert.rejects(call("snapshot"), /Select a tab/);
     id ??= tabs.find((x) => x.title === "Tab /one").id;
     await call("select_tab", { id });
@@ -57,10 +66,12 @@ test("inspect and detach from an external browser", async (t) => {
     assert.match(await call("console"), /hello/);
     assert.match(network, /ping/);
     assert.doesNotMatch(network, /secret/);
-    await call("select_tab", {
-      id: tabs.find((x) => x.title === "Tab /two").id,
-    });
-    assert.match(await call("snapshot"), /Tab .*two/);
+    if (!headless) {
+      await call("select_tab", {
+        id: tabs.find((x) => x.title === "Tab /two").id,
+      });
+      assert.match(await call("snapshot"), /Tab .*two/);
+    }
     await client.close();
   }
 });

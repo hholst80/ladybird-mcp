@@ -80,8 +80,11 @@ Use `browser_list_tabs`, then `browser_select_tab` with an explicit ID. Availabl
 | Test | Command | Linux Flatpak 2026.50.2 |
 | --- | --- | --- |
 | Build, protocol, platform and failure handling | `npm test` | Passed |
-| Visible browser and file transfers | `npm run test:browser` | Passed |
-| Headless browser and file transfers | `LADYBIRD_MODE=headless npm run test:browser` | Passed |
-| External browser inspection and reconnection | `npm run test:attach` | Passed |
+| Headless browser and file transfers | `npm run test:browser` | Passed |
+| Headless external inspection and reconnection | `npm run test:attach` | Passed |
+| All browser tests without windows | `npm run test:headless` | Passed |
+| Visible browser, transfers and two-tab inspection | `npm run test:visible` | Passed |
+
+Browser tests default to headless mode. Use the explicit `test:headless` command to override a shell configured with `LADYBIRD_MODE=launch`. The external browser accepts a single initial URL in headless mode, so the attach test reconnects to one tab there and checks two tabs in visible mode. The WebDriver test creates and switches tabs in both modes.
 
 The browser tests use local HTTP fixtures, including a binary upload and a cookie-protected download. They verify SHA-256 at both ends and check that each transfer response stays below 1 KiB. The attach fixture launches a separate Linux Flatpak. CI runs the browser-independent tests.

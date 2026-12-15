@@ -11,7 +11,9 @@
     "start": "node dist/index.js",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:browser": "npm run build && node --test --test-concurrency=1 test/browser.mjs test/files.mjs",
-    "test:attach": "npm run build && node --test test/attach.mjs"
+    "test:attach": "npm run build && node --test test/attach.mjs",
+    "test:headless": "npm run build && LADYBIRD_MODE=headless node --test --test-concurrency=1 test/browser.mjs test/files.mjs test/attach.mjs",
+    "test:visible": "npm run build && LADYBIRD_MODE=launch node --test --test-concurrency=1 test/browser.mjs test/files.mjs test/attach.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

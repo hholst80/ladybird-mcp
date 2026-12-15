@@ -1,0 +1,7 @@
+#!/usr/bin/env node
+import {createServer} from "node:http"
+const server=createServer((req,res)=>{
+ if(req.url.endsWith("/window/handles"))process.exit(1)
+ res.end(JSON.stringify({value:{sessionId:"mock",capabilities:{browserVersion:"test"}}}))
+})
+server.listen(0,"127.0.0.1",()=>console.log("Listening on 127.0.0.1:"+server.address().port))

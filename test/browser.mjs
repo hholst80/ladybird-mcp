@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { PNG } from "pngjs";
-import { connect } from "./client.mjs";
+import { connect, openPage } from "./client.mjs";
 test("agent workflow", async (t) => {
   const http = createServer((req, res) => {
     res.setHeader("Content-Type", "text/html");
@@ -29,7 +29,7 @@ test("agent workflow", async (t) => {
   t.after(() => http.close());
   const url = "http://127.0.0.1:" + http.address().port;
   const { call, client } = await connect(t);
-  await call("navigate", { url });
+  await openPage(call, url);
   await call("wait_for", { text: "First" });
   const partial = JSON.parse(await call("snapshot", { limit: 2 }));
   assert.equal(partial.nextOffset, 2);

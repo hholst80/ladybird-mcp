@@ -95,6 +95,7 @@ export async function download(
   path: string,
   name: string,
   timeout: number,
+  click: () => Promise<unknown> = () => d.call(path + "/click", {}),
 ) {
   const dir = await downloads();
   const output = join(dir, name);
@@ -122,15 +123,19 @@ export async function download(
         "Download watcher stopped or timed out waiting for " + output,
       );
   }
+  let diagnostics = "";
   try {
     await expect("ready");
     const exists = await lstat(output).catch((e) => {
       if (e.code !== "ENOENT") throw e;
     });
     if (exists) throw Error("Download already exists: " + output);
-    await d.call(path + "/click", {});
+    diagnostics = String((await click()) ?? "");
     await expect("done");
     return await metadata(output);
+  } catch (error) {
+    if (diagnostics) throw Error(`${error}; ${diagnostics}`);
+    throw error;
   } finally {
     watcher.kill();
   }

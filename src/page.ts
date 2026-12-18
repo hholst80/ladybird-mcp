@@ -1,25 +1,28 @@
 // Runs in the page. Keep self-contained for serialization by both transports.
-export function inspectPage(limit: number, offset: number) {
+export function inspectPage(limit: number, offset: number, framePath = "") {
   let count = 0;
   const rows: { label: string; element?: Element }[] = [];
   const text = document.body?.innerText ?? "";
   const clean = (s?: string | null) =>
     s?.replace(/\s+/g, " ").trim().slice(0, 240) || "";
   const tags: Record<string, string> = {
-    A: "link",
-    INPUT: "textbox",
-    TEXTAREA: "textbox",
-    SELECT: "combobox",
-    BUTTON: "button",
-    SUMMARY: "summary",
-    IMG: "image",
+    a: "link",
+    input: "textbox",
+    textarea: "textbox",
+    select: "combobox",
+    button: "button",
+    summary: "summary",
+    img: "image",
+    iframe: "frame",
+    frame: "frame",
   };
   const selector =
-    'h1,h2,h3,h4,h5,h6,a[href],button,input,textarea,select,summary,[role],[contenteditable="true"],p,li,pre,td,img[alt],[tabindex]';
+    'h1,h2,h3,h4,h5,h6,a[href],button,input,textarea,select,summary,iframe,frame,[role],[contenteditable="true"],p,li,pre,td,img[alt],[tabindex]';
   const header = {
     url: location.href.slice(0, 1500),
     title: clean(document.title),
     text: text.slice(0, 4000),
+    ...(framePath ? { frame: framePath.slice(0, 500) } : {}),
   };
   // Reserve space for pagination fields and count escaped JSON, not DOM text.
   let remaining = 50000 - JSON.stringify(header).length - 100;
@@ -31,15 +34,19 @@ export function inspectPage(limit: number, offset: number) {
     )
       continue;
     const input = el as HTMLInputElement;
-    const kind = el.tagName === "INPUT" ? input.type : "";
-    const role =
-      clean(el.getAttribute("role")) ||
-      (/^(checkbox|radio|submit|reset|button|password|search|email|number|file)$/.test(
-        kind,
-      )
-        ? kind
-        : tags[el.tagName]) ||
-      el.tagName.toLowerCase();
+    const localName = el.localName.toLowerCase();
+    const html = el.namespaceURI === "http://www.w3.org/1999/xhtml";
+    const kind = html && localName === "input" ? input.type : "";
+    const isFrame = html && (localName === "iframe" || localName === "frame");
+    const role = isFrame
+      ? "frame"
+      : clean(el.getAttribute("role")) ||
+        (/^(checkbox|radio|submit|reset|button|password|search|email|number|file)$/.test(
+          kind,
+        )
+          ? kind
+          : tags[localName]) ||
+        el.tagName.toLowerCase();
     const labelled = el
       .getAttribute("aria-labelledby")
       ?.split(/\s+/)
@@ -50,18 +57,27 @@ export function inspectPage(limit: number, offset: number) {
       clean(el.getAttribute("aria-label")) ||
       clean(input.labels?.[0]?.innerText) ||
       clean(el.getAttribute("alt")) ||
+      (isFrame ? clean(el.title) : "") ||
+      (isFrame ? clean(el.getAttribute("name")) : "") ||
+      (isFrame ? clean(el.id) : "") ||
+      (isFrame ? clean((el.getAttribute("src") || "").split(/[?#]/)[0]) : "") ||
       clean(el.innerText) ||
       clean(input.placeholder) ||
       clean(el.title) ||
-      (["submit", "button", "reset"].includes(kind) ? clean(input.value) : "");
+      (["submit", "button", "reset"].includes(kind)
+        ? clean(input.value)
+        : "") ||
+      (isFrame ? "frame" : "");
     const flags = [
       input.disabled ? "disabled" : "",
       input.checked ? "checked" : "",
       el.getAttribute("aria-expanded") === "true" ? "expanded" : "",
     ].filter(Boolean);
-    const interactive = el.matches(
-      'a[href],button,input,textarea,select,summary,[tabindex],[contenteditable="true"],[role=button],[role=link],[role=checkbox]',
-    );
+    const interactive =
+      isFrame ||
+      el.matches(
+        'a[href],button,input,textarea,select,summary,iframe,frame,[tabindex],[contenteditable="true"],[role=button],[role=link],[role=checkbox]',
+      );
     if (!name && !interactive) continue;
     if (count++ < offset) continue;
     const label = [role, JSON.stringify(name), ...flags].join(" ");
@@ -81,7 +97,9 @@ export function inspectPage(limit: number, offset: number) {
   };
 }
 export const snapshotScript =
-  "return (" + inspectPage.toString() + ")(arguments[0], arguments[1])";
+  "return (" +
+  inspectPage.toString() +
+  ")(arguments[0], arguments[1], arguments[2])";
 
 // WebDriver's element send-keys command also accepts local file paths.
 // Only browser_upload should ever issue that command.

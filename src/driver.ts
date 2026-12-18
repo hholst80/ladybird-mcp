@@ -4,6 +4,48 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
+export class WebDriverError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly status: number,
+  ) {
+    super(message ? `${code}: ${message}` : code);
+    this.name = "WebDriverError";
+  }
+}
+
+async function responseJson(response: Response, maxBytes: number) {
+  if (!response.body) throw Error("Empty WebDriver response");
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel();
+      throw Error(`WebDriver response exceeds ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  let payload: any;
+  try {
+    payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch {
+    throw Error("WebDriver sent a non-JSON reply");
+  }
+  const value = payload.value;
+  if (!response.ok)
+    throw new WebDriverError(
+      value?.error || "unknown error",
+      String(value?.message || response.statusText).slice(0, 2000),
+      response.status,
+    );
+  return value;
+}
+
 export class Driver {
   // The tool queue runs one operation at a time. Never dispatch a follow-up
   // WebDriver command after its caller has cancelled the operation.
@@ -17,6 +59,7 @@ export class Driver {
     body?: object,
     method = body ? "POST" : "GET",
     timeout = 35000,
+    maxBytes = 64 * 1024 * 1024,
   ) {
     const response = await fetch(this.base + path, {
       method,
@@ -25,12 +68,10 @@ export class Driver {
       signal: AbortSignal.timeout(timeout),
       redirect: "error",
     });
-    const { value } = (await response.json()) as { value: any };
-    if (!response.ok)
-      throw Error(
-        [value?.error, value?.message].join(" ") || response.statusText,
-      );
-    return value;
+    return responseJson(response, maxBytes);
+  }
+  isClosed() {
+    return this.closed;
   }
   async start() {
     if (this.closed) throw Error("Session closed");
@@ -67,7 +108,9 @@ export class Driver {
       ]);
       child.stderr.pipe(process.stderr, { end: false });
       this.base = await ready;
-      const session = await this.request("/session", { capabilities: {} });
+      const session = await this.request("/session", {
+        capabilities: { alwaysMatch: { unhandledPromptBehavior: "ignore" } },
+      });
       this.session = "/session/" + session.sessionId;
       console.error("Ladybird", session.capabilities.browserVersion);
       await this.request(this.session + "/timeouts", {
@@ -79,12 +122,15 @@ export class Driver {
       throw error;
     }
   }
-  call(path: string, body?: object, method?: string) {
+  call(path: string, body?: object, method?: string, maxBytes?: number) {
     this.operation?.throwIfAborted();
-    return this.request(this.session + path, body, method);
+    return this.request(this.session + path, body, method, undefined, maxBytes);
   }
   script(script: string, ...args: unknown[]) {
     return this.call("/execute/sync", { script, args });
+  }
+  execute(script: string, args: unknown[]) {
+    return this.call("/execute/sync", { script, args }, undefined, 1024 * 1024);
   }
   async close() {
     if (this.closed) return;
@@ -106,5 +152,18 @@ export class Driver {
     stop("SIGTERM");
     await Promise.race([exit, delay(1200, undefined, { ref: false })]);
     if (child.exitCode === null && !child.signalCode) stop("SIGKILL");
+  }
+}
+
+export async function releaseActions(d: Driver) {
+  try {
+    await d.call("/actions", undefined, "DELETE");
+    return "released" as const;
+  } catch (error) {
+    if (error instanceof WebDriverError) {
+      if (error.code === "unexpected alert open") return "dialog" as const;
+      if (error.code === "no such window") return "closed" as const;
+    }
+    throw error;
   }
 }

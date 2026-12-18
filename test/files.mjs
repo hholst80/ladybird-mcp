@@ -5,7 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
-import { connect } from "./client.mjs";
+import { connect, openPage } from "./client.mjs";
 test("upload a local binary and download the authenticated response via Ladybird", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "lb-files-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -36,15 +36,15 @@ test("upload a local binary and download the authenticated response via Ladybird
     } else {
       res.setHeader("Content-Type", "text/html");
       res.end(
-        `<input type=file id="pick"><button onclick="fetch('/upload',{method:'POST',body:document.querySelector('input').files[0]}).then(r=>r.text()).then(s=>document.querySelector('p').textContent=s)">Send</button><p></p><a download href="/download">Download</a>
-        <input aria-label="Dynamic" onfocus="this.type='file'">`,
+        `<input type=file id="pick"><button onclick="fetch('/upload',{method:'POST',body:document.querySelector('input').files[0]}).then(r=>r.text()).then(s=>document.querySelector('p').textContent=s)">Send</button><p></p><a download href="/download">Download</a><button onclick="return confirm('Stop download?')">Guarded download</button>        <input aria-label="Dynamic" onfocus="this.type='file'">`,
       );
     }
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
   const { call, client } = await connect(t, { LADYBIRD_UPLOAD_DIR: dir });
-  await call("navigate", { url: "http://127.0.0.1:" + server.address().port });
+  const url = "http://127.0.0.1:" + server.address().port;
+  await openPage(call, url);
   await call("wait_for", { text: "Download" });
   const rows = JSON.parse(await call("snapshot")).rows;
   const ref = (kind) =>
@@ -91,5 +91,16 @@ test("upload a local binary and download the authenticated response via Ladybird
   await assert.rejects(
     call("download", { ref: ref("link"), filename }),
     /already exists/,
+  );
+  const guarded = rows
+    .find((row) => row.includes("Guarded download"))
+    .match(/\[(e\d+)\]/)[1];
+  await assert.rejects(
+    call("download", {
+      ref: guarded,
+      filename: "cancelled-" + filename,
+      timeoutMs: 1000,
+    }),
+    /watcher|timed out/i,
   );
 });
